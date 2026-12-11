@@ -67,6 +67,19 @@ export function ImageGenerationSettings() {
     const [settings, setSettings] = useState<ImageGenerationSettingsType>(DEFAULT_IMAGE_GENERATION_SETTINGS);
     const [characters, setCharacters] = useState<Character[]>([]);
     const [referencePreviews, setReferencePreviews] = useState<Record<string, string>>({});
+    const [userPreview, setUserPreview] = useState<string | null>(null);
+    const [savingUserImage, setSavingUserImage] = useState(false);
+    const [userImageError, setUserImageError] = useState("");
+    useEffect(() => {
+        let active = true;
+        setUserPreview(null);
+        if (settings.userReferenceAssetId) {
+            getChatImageFromIndexedDB(settings.userReferenceAssetId).then(url => {
+                if (active) setUserPreview(url || null);
+            }).catch(() => { if (active) setUserImageError("参考图读取失败，请重新上传。"); });
+        }
+        return () => { active = false; };
+    }, [settings.userReferenceAssetId]);
     const [models, setModels] = useState<string[]>([]);
     const [isFetchingModels, setIsFetchingModels] = useState(false);
     const [naiModels, setNaiModels] = useState<string[]>(NOVELAI_COMMON_MODELS);
@@ -925,6 +938,40 @@ export function ImageGenerationSettings() {
                                 </div>
                             );
                         })}
+                    </div>
+                </div>
+            )}
+
+            {settings.provider !== "novelai" && (
+                <div className="menu-group">
+                    <div className="menu-item">
+                        {userPreview && <img src={userPreview} alt="我的参考图" className="h-11 w-11 rounded-xl object-cover" />}
+                        <span className="min-w-0 flex flex-1 flex-col">
+                            <span className="menu-label">我的形象参考（user）</span>
+                            <span className="menu-desc" role="status">{userImageError || (savingUserImage ? "正在保存…" : settings.userReferenceAssetId ? "已上传参考图" : "未上传参考图")}</span>
+                        </span>
+                        <label className="relative ui-link-btn" title="上传或更换我的参考图">
+                            <Upload size={18} />
+                            <input type="file" accept="image/*" aria-label="上传或更换我的参考图" disabled={savingUserImage} className="absolute inset-0 w-full cursor-pointer opacity-0" onChange={async event => {
+                                const file = event.target.files?.[0];
+                                event.target.value = "";
+                                if (!file) return;
+                                setSavingUserImage(true);
+                                setUserImageError("");
+                                try {
+                                    const assetId = await saveChatImageToIndexedDB(file);
+                                    persist({ ...loadImageGenerationSettings(), userReferenceAssetId: assetId });
+                                } catch {
+                                    setUserImageError("保存失败，请重新选择图片。");
+                                } finally {
+                                    setSavingUserImage(false);
+                                }
+                            }} />
+                        </label>
+                        {settings.userReferenceAssetId && <button type="button" className="ui-link-btn" aria-label="移除我的参考图" disabled={savingUserImage} onClick={() => {
+                            setUserImageError("");
+                            updateSettings({ userReferenceAssetId: undefined });
+                        }}><Trash2 size={18} /></button>}
                     </div>
                 </div>
             )}

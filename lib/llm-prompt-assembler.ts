@@ -1,6 +1,7 @@
 // lib/llm-prompt-assembler.ts
 
 import { Character } from "./character-types";
+import { loadImageGenerationSettings } from "./settings-storage";
 import { ChatMessage } from "./chat-storage";
 import type { StateValue } from "./chat-storage";
 import { PresetConfig, Prompt, PromptOrderEntry, WorldBookConfig, RegexConfig, WorldBookEntry } from "./settings-types";
@@ -620,6 +621,15 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
     const periodCareContext = input.periodCareContext ?? "";
     const resolvedUserName = userIdentity?.name || userName;
     const blocks: PromptBlock[] = [];
+    if (appId === "chat") {
+        const imageSettings = loadImageGenerationSettings();
+        if (imageSettings.enabled && imageSettings.provider !== "novelai" && imageSettings.userReferenceAssetId) {
+            blocks.push({
+                role: "system", depth: 1, order: 999, marker: "userImageReference",
+                text: `生成照片时，遵循现有照片标签格式。在画面描述正文开头加上以下标记：只有用户${resolvedUserName}出镜用「（参考：用户）」，用户与角色${character.name}同框用「（参考：双方）」。在描述中写清用户和角色各自的位置与动作。仅角色出镜、风景和物品沿用原格式。`,
+            });
+        }
+    }
     const timeAware = resolveTimeAware(input.timeAware);
     const promptTimeContext = input.timeContext ?? buildCharacterTimeContext(character.timeZone);
     const promptTimestampOptions = input.promptTimestampOptions

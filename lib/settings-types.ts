@@ -241,6 +241,7 @@ export type ImageGenerationSettings = {
     activeOpenAiPresetId?: string;
     // NovelAI 模式配置
     novelai?: NovelAiSettings;
+    userReferenceAssetId?: string;
     characterReferences: Record<string, {
         assetId: string;
         updatedAt: number;
