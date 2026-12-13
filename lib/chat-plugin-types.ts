@@ -343,6 +343,8 @@ export type InstalledChatPlugin = {
     /** 插件 ES Module 源码全文 */
     code: string;
     enabled: boolean;
+    /** 由宿主管理，与插件自有设置隔离。未设置时保持原来的非流式传输。 */
+    streamAiChat?: boolean;
     installedAt: string;
     updatedAt: string;
     /** manifest.settings 对应的用户配置值 */

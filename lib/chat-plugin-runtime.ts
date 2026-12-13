@@ -15,6 +15,7 @@ import { isMediaStoreRef, loadMediaBlob } from "./media-cache-storage";
 import { loadCharacters } from "./character-storage";
 import { loadApiConfigs, loadBindingConfig } from "./settings-storage";
 import { simpleLLMCall } from "./api-helpers";
+import { simpleLLMCallStreamOnly } from "./simple-llm-stream";
 import { getChatPluginHookBus } from "./chat-plugin-hooks";
 import { loadChatPluginModule } from "./chat-plugin-loader";
 import {
@@ -380,7 +381,15 @@ class ChatPluginRuntime {
                     const messages: { role: string; content: string }[] = [];
                     if (system?.trim()) messages.push({ role: "system", content: system });
                     messages.push({ role: "user", content: prompt });
-                    const result = await simpleLLMCall(config, messages, { temperature, max_tokens: maxTokens });
+                    const stream = activePlugin.installed.streamAiChat === true;
+                    const call = stream ? simpleLLMCallStreamOnly : simpleLLMCall;
+                    if (stream) {
+                        recordChatPluginLog({ pluginId, where: "ai.chat", level: "info", message: "发起流式请求" });
+                    }
+                    const result = await call(config, messages, { temperature, max_tokens: maxTokens });
+                    if (stream) {
+                        recordChatPluginLog({ pluginId, where: "ai.chat", level: "info", message: result.error ? "流式请求失败，未自动重试" : "流式接收完成" });
+                    }
                     if (result.error) throw new Error(result.error);
                     return result.content ?? "";
                 },

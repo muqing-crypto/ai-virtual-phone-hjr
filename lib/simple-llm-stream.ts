@@ -44,10 +44,12 @@ async function simpleLLMStreamCall(
     config: ApiConfig,
     messages: SimpleLLMMessage[],
     options?: SimpleLLMCallOptions,
+    streamOnly = false,
 ): Promise<SimpleLLMCallResult | null> {
     const request = buildSimpleLLMRequest(config, messages, options, true);
-    if (!request) return null;
+    if (!request) return streamOnly ? { content: null, error: "API 地址或密钥无效" } : null;
 
+    let completed = false;
     let content = "";
     let reasoning = "";
     let started = false;
@@ -55,6 +57,11 @@ async function simpleLLMStreamCall(
     let usage: ReturnType<typeof extractUsage>;
 
     const handleChunk = (parsed: unknown) => {
+        if (streamOnly && parsed && typeof parsed === "object") {
+            const event = parsed as Record<string, unknown>;
+            if (event.error || event.type === "error") throw new Error("模型接口返回流式错误，本次生成未完成");
+            if (event.type === "message_stop") completed = true;
+        }
         const delta = parseProviderStreamDelta(request.providerKind, parsed);
         if (delta.content) {
             content += delta.content;
@@ -78,29 +85,46 @@ async function simpleLLMStreamCall(
             body: request.body,
             signal: options?.signal,
         });
-        if (!res.ok || !res.body) return null;
+        if (!res.ok || !res.body) {
+            if (!streamOnly) return null;
+            throw new Error(res.ok ? "流式响应为空" : `流式 API 错误 ${res.status}`);
+        }
 
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         const sseParser = createSseJsonParser();
+        const consumeEvent = (text: string) => {
+            for (const parsed of sseParser.pushEvent(text)) handleChunk(parsed);
+            if (streamOnly && /^(?:data:\s*)?\[DONE\]\s*$/m.test(text)) completed = true;
+        };
         let buffer = "";
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const split = splitSseEvents(buffer);
-            buffer = split.rest;
-            for (const eventText of split.events) {
-                for (const parsed of sseParser.pushEvent(eventText)) handleChunk(parsed);
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                const split = splitSseEvents(buffer);
+                buffer = split.rest;
+                for (const eventText of split.events) consumeEvent(eventText);
+                if (completed) {
+                    void reader.cancel().catch(() => {});
+                    break;
+                }
             }
+            buffer += decoder.decode();
+            if (!completed && buffer.trim()) consumeEvent(buffer);
+            for (const parsed of sseParser.flush()) handleChunk(parsed);
+        } catch (error) {
+            void reader.cancel().catch(() => {});
+            throw error;
+        } finally {
+            reader.releaseLock();
         }
-        buffer += decoder.decode();
-        if (buffer.trim()) {
-            for (const parsed of sseParser.pushEvent(buffer)) handleChunk(parsed);
+        if (streamOnly && started && !completed && !finishReason) {
+            throw new Error("连接提前结束，未收到生成完成标记。可检查接口或切换到非流式。");
         }
-        for (const parsed of sseParser.flush()) handleChunk(parsed);
     } catch (err) {
-        if (!started && !options?.signal?.aborted) return null;
+        if (!streamOnly && !started && !options?.signal?.aborted) return null;
         const message = err instanceof Error ? err.message : String(err);
         console.warn("[simpleLLMStreamCall] stream error:", err);
         pushApiLog({
@@ -117,7 +141,7 @@ async function simpleLLMStreamCall(
 
     // 与 extractLLMContent 的收尾处理一致：正文为空时，OpenAI 兼容接口退而用思考内容
     let raw = content.trim();
-    if (!raw && request.providerKind === "openai-compatible") raw = reasoning.trim();
+    if (!streamOnly && !raw && request.providerKind === "openai-compatible") raw = reasoning.trim();
     const finalContent = raw ? stripHallucinatedTimestamps(stripReasoningMarkup(raw)) : "";
     const wasTruncated = isTruncationFinishReason(finishReason);
     if (!finalContent) {
@@ -142,6 +166,16 @@ async function simpleLLMStreamCall(
         usage,
     });
     return { content: finalContent, finishReason, wasTruncated };
+}
+
+/** 插件显式选择流式时只发一次请求，不额外触发非流式计费。 */
+export async function simpleLLMCallStreamOnly(
+    config: ApiConfig,
+    messages: SimpleLLMMessage[],
+    options?: SimpleLLMCallOptions,
+): Promise<SimpleLLMCallResult> {
+    const result = await simpleLLMStreamCall(config, messages, options, true);
+    return result ?? { content: null, error: "未收到流式内容，请确认接口支持 SSE 或切换到非流式。" };
 }
 
 /** 和 simpleLLMCall 同签名、同返回；优先流式，没收到任何内容时退回 simpleLLMCall。 */

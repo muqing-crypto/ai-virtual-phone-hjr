@@ -16,6 +16,7 @@ import {
     loadChatPluginErrors,
     loadChatPlugins,
     setChatPluginEnabled,
+    setChatPluginAiStreaming,
     uninstallChatPlugin,
     updateChatPluginSettings,
 } from "@/lib/chat-plugin-storage";
@@ -236,6 +237,27 @@ export function ChatPluginManager({ onBack }: { onBack: () => void }) {
                                                 <Toggle checked={p.enabled} onChange={(v: boolean) => setChatPluginEnabled(p.manifest.id, v)} />
                                             </div>
                                         </div>
+
+                                        {p.manifest.permissions?.includes("ai") && (
+                                            <div className="menu-item" style={{ cursor: "default" }}>
+                                                <div className="menu-label-group">
+                                                    <span className="menu-label">AI 传输方式</span>
+                                                    <span className="menu-desc" style={{ whiteSpace: "normal" }}>
+                                                        仅用于应用提供的 AI 接口。流式分段接收，收齐后交给插件。
+                                                    </span>
+                                                </div>
+                                                <select
+                                                    className="ui-select"
+                                                    style={{ width: "auto", flexShrink: 0 }}
+                                                    aria-label={`${p.manifest.name} 的 AI 传输方式`}
+                                                    value={p.streamAiChat ? "stream" : "normal"}
+                                                    onChange={event => setChatPluginAiStreaming(p.manifest.id, event.target.value === "stream")}
+                                                >
+                                                    <option value="normal">非流式</option>
+                                                    <option value="stream">流式</option>
+                                                </select>
+                                            </div>
+                                        )}
 
                                         {/* 静态设置表单 */}
                                         {settingsOpen && hasSettings && (

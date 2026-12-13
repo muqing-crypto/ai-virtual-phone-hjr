@@ -139,6 +139,14 @@ export function setChatPluginEnabled(id: string, enabled: boolean): void {
     }
 }
 
+export function setChatPluginAiStreaming(id: string, enabled: boolean): void {
+    const plugins = loadChatPlugins();
+    const target = plugins.find(p => p.manifest.id === id);
+    if (!target || target.streamAiChat === enabled) return;
+    target.streamAiChat = enabled;
+    saveChatPlugins(plugins);
+}
+
 export function updateChatPluginSettings(id: string, settings: Record<string, unknown>): void {
     const plugins = loadChatPlugins();
     const target = plugins.find(p => p.manifest.id === id);
