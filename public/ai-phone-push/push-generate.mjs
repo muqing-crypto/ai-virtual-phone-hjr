@@ -1104,7 +1104,8 @@ Deno.serve(async (req: Request) => {
         body: partBody,
         tag: `${job.id}-${index}`,
         url: targetUrl,
-        ...(deliverAsCall ? { sessionId: callSessionId, callTs: Date.now() } : {}),
+        ...(callSessionId ? { sessionId: callSessionId } : {}),
+        ...(deliverAsCall ? { callTs: Date.now() } : {}),
       });
       if (vapid) {
         for (const sub of webSubs) {

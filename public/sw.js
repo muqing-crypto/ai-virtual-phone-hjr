@@ -70,6 +70,9 @@ async function cacheFirst(request) {
   return response;
 }
 
+// Keep push working even when a rolling deployment hasn't served the helper yet.
+try { importScripts('/chat-avatar-sw.js'); } catch { /* use default icon */ }
+
 // 离线推送：App 被杀后由系统唤起 SW 弹通知。payload 由服务端 JSON 编码。
 self.addEventListener("push", (event) => {
   let data = {};
@@ -108,7 +111,8 @@ self.addEventListener("push", (event) => {
         return;
       }
     }
-    await self.registration.showNotification(title, {
+    const show = self.showChatNotification || self.registration.showNotification.bind(self.registration);
+    await show(title, {
       body: (declarative && declarative.body) || data.body || "",
       icon: (declarative && declarative.icon) || data.icon || "/icon-192.png",
       badge: (declarative && declarative.badge) || "/icon-192.png",

@@ -1,7 +1,52 @@
 // lib/browser-notification.ts
 // Browser Notification API wrapper for background alerts.
 
-import { loadChatAppSettings } from "./chat-storage";
+import { loadChatAppSettings, loadChatSessions } from "./chat-storage";
+import { loadCharacters } from "./character-storage";
+
+const defaultIcon = "/icon-192.png";
+
+// Older callers may supply only the title. Never guess between identical names.
+function avatarForTitle(title: string): string | undefined {
+    const name = title.trim();
+    if (!name) return;
+    const sessions = loadChatSessions();
+    if (sessions.some(s => s.isGroup && s.groupName?.trim() === name)) return;
+    const ids = new Set(sessions.filter(s => !s.isGroup && s.alias?.trim() === name).map(s => s.contactId));
+    const matches = loadCharacters().filter(c => c.name.trim() === name || ids.has(c.id));
+    return matches.length === 1 ? matches[0].avatar || undefined : undefined;
+}
+
+// Convert large local photos and animated avatars to a small square PNG. Reuse
+// the same decode for consecutive bubbles, without persisting a second photo.
+let lastAvatar: { source: string; icon: Promise<string> } | undefined;
+function notificationIcon(source: string): Promise<string> {
+    if (!source.startsWith("data:image/")) return Promise.resolve(source);
+    if (lastAvatar?.source === source) return lastAvatar.icon;
+    const icon = new Promise<string>(resolve => {
+        const image = new Image();
+        const timer = window.setTimeout(() => resolve(defaultIcon), 700);
+        image.onerror = () => { clearTimeout(timer); resolve(defaultIcon); };
+        image.onload = () => {
+            clearTimeout(timer);
+            try {
+                const canvas = document.createElement("canvas");
+                canvas.width = canvas.height = 128;
+                const context = canvas.getContext("2d");
+                if (!context) return resolve(source);
+                const w = image.naturalWidth, h = image.naturalHeight, side = Math.min(w, h);
+                context.drawImage(image, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 128, 128);
+                resolve(canvas.toDataURL("image/png"));
+            } catch { resolve(defaultIcon); }
+        };
+        image.src = source;
+    });
+    lastAvatar = { source, icon };
+    void icon.then(result => {
+        if (result === defaultIcon && lastAvatar?.icon === icon) lastAvatar = undefined;
+    });
+    return icon;
+}
 
 let _notifCounter = 0;
 
@@ -65,30 +110,51 @@ function constructNotification(title: string, payload: NotificationOptions): voi
  */
 export function sendBrowserNotification(
     title: string,
-    options?: { body?: string; icon?: string },
+    options?: { body?: string; icon?: string; sessionId?: string },
 ): void {
     if (!isNotificationEnabled()) return;
     if (!document.hidden) return;
 
     const payload: NotificationOptions = {
         body: options?.body,
-        icon: options?.icon || "/icon-192.png",
+        icon: defaultIcon,
         tag: `ai-phone-${Date.now()}-${_notifCounter++}`,
     };
-
-    if ("serviceWorker" in navigator) {
-        // `ready` never rejects and may hang forever when no SW is registered
-        // (dev mode) — race it with a short timeout, then fall back.
-        const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 800));
-        Promise.race([navigator.serviceWorker.ready, timeout])
-            .then((registration) => {
-                if (registration && typeof registration.showNotification === "function") {
-                    return registration.showNotification(title, payload);
+    const icon = Promise.resolve().then(() => {
+        const explicit = options?.icon;
+        let source = explicit && explicit !== defaultIcon ? explicit : undefined;
+        if (!source && options?.sessionId) {
+            const session = loadChatSessions().find(s => s.id === options.sessionId);
+            if (session && !session.isGroup) {
+                source = loadCharacters().find(c => c.id === session.contactId)?.avatar || undefined;
+            }
+        } else if (!source) {
+            source = avatarForTitle(title);
+        }
+        return source ? notificationIcon(source) : defaultIcon;
+    }).catch(() => defaultIcon);
+    const ready = "serviceWorker" in navigator
+        ? Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise<null>(resolve => window.setTimeout(() => resolve(null), 800)),
+        ]).catch(() => null)
+        : Promise.resolve(null);
+    void Promise.all([icon, ready]).then(async ([image, registration]) => {
+        payload.icon = image;
+        if (registration && typeof registration.showNotification === "function") {
+            try {
+                await registration.showNotification(title, payload);
+                return;
+            } catch {
+                if (image !== defaultIcon) {
+                    payload.icon = defaultIcon;
+                    try {
+                        await registration.showNotification(title, payload);
+                        return;
+                    } catch { /* desktop constructor below */ }
                 }
-                constructNotification(title, payload);
-            })
-            .catch(() => constructNotification(title, payload));
-        return;
-    }
-    constructNotification(title, payload);
+            }
+        }
+        constructNotification(title, payload);
+    });
 }

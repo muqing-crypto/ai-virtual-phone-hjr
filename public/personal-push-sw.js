@@ -1,6 +1,8 @@
 // 独立于主 PWA Service Worker 的个人 Supabase 推送通道。
 // 使用单独 scope/PushSubscription，因此不会破坏现实桥和快捷指令仍在使用的旧订阅。
 
+try { importScripts('/chat-avatar-sw.js'); } catch { /* use default icon */ }
+
 self.addEventListener("install", () => self.skipWaiting());
 
 self.addEventListener("push", (event) => {
@@ -35,7 +37,8 @@ self.addEventListener("push", (event) => {
         return;
       }
     }
-    await self.registration.showNotification(title, {
+    const show = self.showChatNotification || self.registration.showNotification.bind(self.registration);
+    await show(title, {
       body: (declarative && declarative.body) || data.body || "",
       icon: "/icon-192.png",
       badge: "/icon-192.png",
