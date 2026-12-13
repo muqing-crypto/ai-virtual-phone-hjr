@@ -30,7 +30,8 @@ export function splitDreamPages(text: string) {
 function makePreview(source: string) {
     const frame = document.createElement('iframe');
     frame.title = '番外网页预览';
-    frame.setAttribute('sandbox', '');
+    // Run report-owned scripts only in an opaque-origin sandbox (never allow-same-origin).
+    frame.setAttribute('sandbox', 'allow-scripts');
     frame.referrerPolicy = 'no-referrer';
     frame.style.cssText = 'display:block;width:100%;min-width:0;height:54vh;height:54dvh;border:0;border-radius:10px;background:white';
     // Parse inside inert template content. Keep the report's own CSS and inline
@@ -38,12 +39,12 @@ function makePreview(source: string) {
     const template = document.createElement('template');
     template.innerHTML = source;
     const tree = template.content;
-    tree.querySelectorAll('base,meta,link,script,iframe,object,embed,frame,portal').forEach(node => node.remove());
+    tree.querySelectorAll('base,meta,link,iframe,object,embed,frame,portal').forEach(node => node.remove());
     tree.querySelectorAll('a,area').forEach(node => {
         node.removeAttribute('href');
         node.removeAttribute('xlink:href');
     });
-    const policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'";
+    const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; navigate-to 'none'";
     frame.srcdoc = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;overflow-wrap:anywhere}img,svg{max-width:100%}</style></head><body>${template.innerHTML}</body></html>`;
     return frame;
 }
@@ -81,6 +82,7 @@ function renderReport(source: string) {
         back.onclick = () => dialog.close();
         const full = preview.cloneNode(false) as HTMLIFrameElement;
         full.loading = 'eager';
+        full.srcdoc = preview.srcdoc;
         full.style.cssText = 'display:block;width:100%;height:calc(100% - 56px);border:0';
         dialog.append(back, full);
         box.append(dialog);
