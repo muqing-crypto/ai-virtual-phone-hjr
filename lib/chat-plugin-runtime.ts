@@ -18,6 +18,7 @@ import { simpleLLMCall } from "./api-helpers";
 import { simpleLLMCallStreamOnly } from "./simple-llm-stream";
 import { getChatPluginHookBus } from "./chat-plugin-hooks";
 import { loadChatPluginModule } from "./chat-plugin-loader";
+import { attachDreamPagesPreview } from "./dream-pages-preview";
 import {
     CHAT_PLUGINS_CHANGED_EVENT,
     getChatPluginVar,
@@ -462,7 +463,9 @@ class ChatPluginRuntime {
                     content.style.cssText = "background:var(--c-card-bg,#fff);color:var(--c-text,#111);border-radius:16px;width:min(560px,100%);max-height:88vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.28)";
                     overlay.appendChild(content);
                     let userCleanup: Disposable | void;
+                    let stopPreview: Disposable | undefined;
                     const doClose = () => {
+                        stopPreview?.();
                         try { if (typeof userCleanup === "function") userCleanup(); } catch { /* ignore */ }
                         overlay.remove();
                     };
@@ -471,6 +474,9 @@ class ChatPluginRuntime {
                     document.body.appendChild(overlay);
                     try {
                         userCleanup = mount(content, { close });
+                        if (pluginId === "float-dream-pages" && content.isConnected) {
+                            stopPreview = attachDreamPagesPreview(content);
+                        }
                     } catch (e) {
                         recordChatPluginLog({ pluginId, where: "openModal", message: e instanceof Error ? e.message : String(e), level: "error" });
                         close();
