@@ -70,6 +70,15 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
         // 共享回传箱已停用，只读取用户自己的 Supabase。
         const sources: Array<"personal" | "shared"> = ["personal"];
         const handledTriggerKeys = new Set<string>();
+        // Backdated replies imported in this pass aren't pre-existing local replies.
+        const priorAssistantIds = new Map<string, Set<string>>();
+        function rememberPriorReplies(id: string, messages: ReturnType<typeof loadChatMessages>) {
+            const known = priorAssistantIds.get(id);
+            if (known) return known;
+            const ids = new Set(messages.filter(m => m.role === "assistant").map(m => m.id));
+            priorAssistantIds.set(id, ids);
+            return ids;
+        }
         for (const source of sources) {
           for (let batch = 0; batch < MAX_OUTBOX_BATCHES_PER_PASS; batch += 1) {
             const response = await (source === "personal"
@@ -89,6 +98,9 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
                         continue;
                     }
                     const meta = entry.meta || {};
+                    // Preserve the server timestamp even if the device reopens much later.
+                    const createdMs = Date.parse(entry.created_at);
+                    const cloudCreatedAt = Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : undefined;
 
                     if ((meta as { kind?: string }).kind === "bridge") {
                         const bridgeMeta = meta as Record<string, unknown> & {
@@ -108,6 +120,7 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
                                 ? bridgeMeta.screenChatResponseBatchId
                                 : undefined;
                             const existing = loadChatMessages(replySessionId);
+                            rememberPriorReplies(replySessionId, existing);
                             const alreadyImported = Boolean(
                                 responseBatchId && existing.some(message => message.responseBatchId === responseBatchId),
                             );
@@ -128,7 +141,7 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
                                     {
                                         silent: options?.silent !== false,
                                         responseBatchId,
-                                        createdAt: bridgeMeta.screenChatAssistantAt,
+                                        createdAt: bridgeMeta.screenChatAssistantAt || cloudCreatedAt,
                                     },
                                 );
                                 if (hasVisible && newCount < 10) scheduleFollowUp(replySessionId, newCount, stateValues);
@@ -189,6 +202,7 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
 
                     const followUpIndex = typeof meta.followUpIndex === "number" ? meta.followUpIndex : undefined;
                     const existingMessages = loadChatMessages(sessionId);
+                    const priorIds = rememberPriorReplies(sessionId, existingMessages);
                     if (followUpIndex && existingMessages.some(m => m.role === "assistant" && m.followUpIndex === followUpIndex)) {
                         clearTimedWakeIfHandled(entry.trigger_key);
                         consumedIds.push(entry.id);
@@ -198,9 +212,9 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
 
                     const armAtMs = typeof meta.armAt === "string" ? Date.parse(meta.armAt) : NaN;
                     if (Number.isFinite(armAtMs) && existingMessages.some(m => {
-                        if (m.role !== "assistant") return false;
-                        const createdMs = Date.parse(m.createdAt);
-                        return createdMs > armAtMs && createdMs < passStartMs;
+                        if (!priorIds.has(m.id)) return false;
+                        const localMs = Date.parse(m.createdAt);
+                        return localMs > armAtMs && localMs < passStartMs;
                     })) {
                         clearTimedWakeIfHandled(entry.trigger_key);
                         consumedIds.push(entry.id);
@@ -236,8 +250,11 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
                         meta.prevCount ?? 0,
                         followUpIndex,
                         existingMessages,
-                        { silent: options?.silent !== false, ...(shortcutMarker ? { shortcutMarker } : {}) },
+                        { silent: options?.silent !== false, createdAt: cloudCreatedAt, ...(shortcutMarker ? { shortcutMarker } : {}) },
                     );
+                    if (cloudCreatedAt && existingMessages.some(m => Date.parse(m.createdAt) > createdMs)) {
+                        reindexSessionMessageOrdersByTime(sessionId);
+                    }
                     if (hasVisible && newCount < 10) scheduleFollowUp(sessionId, newCount, stateValues);
                     clearTimedWakeIfHandled(entry.trigger_key);
                     consumedIds.push(entry.id);
