@@ -12,68 +12,60 @@ interface PhotoInputModalProps {
 }
 
 export function PhotoInputModal({ onSend, onClose }: PhotoInputModalProps) {
-    const [desc, setDesc] = useState("");
-    const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
+    const [photos, setPhotos] = useState<string[]>([]);
+    const [reading, setReading] = useState(false);
+    const [error, setError] = useState("");
     const fileInputRef = useRef<HTMLInputElement>(null);
-
-    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-            setImageDataUrl(reader.result as string);
-        };
-        reader.readAsDataURL(file);
+    const sent = useRef(false);
+    const limit = 9;
+    const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+        const files = Array.from(event.currentTarget.files || []);
+        event.currentTarget.value = "";
+        if (!files.length || reading) return;
+        if (files.length + photos.length > limit) {
+            setError(`一次最多 ${limit} 张，还能添加 ${limit - photos.length} 张，请重新选择。`);
+            return;
+        }
+        setReading(true);
+        setError("");
+        const added: string[] = [];
+        for (const file of files) {
+            try {
+                if (!file.size || (file.type && !file.type.startsWith('image/'))) throw new Error();
+                const url = await new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject();
+                    reader.onerror = reader.onabort = () => reject();
+                    reader.readAsDataURL(file);
+                });
+                added.push(url);
+            } catch { setError('部分照片无法读取，请检查预览后重新添加。'); }
+        }
+        setPhotos(prev => [...prev, ...added]);
+        setReading(false);
     };
-
-    const canSend = !!imageDataUrl;
-
+    const send = () => {
+        if (sent.current || reading || !photos.length) return;
+        sent.current = true;
+        // Dispatch synchronously in picker order, never from individual reader callbacks.
+        for (const url of photos) onSend('', url);
+    };
     return (
         <div className="modal-overlay" onClick={onClose}>
-            <div
-                onClick={e => e.stopPropagation()}
-                className="modal-dialog"
-            >
-                <div className="ts-16 font-semibold text-center text-[var(--c-text)]">发送照片</div>
-                <div
-                    className="w-full rounded-xl flex items-center justify-center ui-placeholder-gradient overflow-hidden cursor-pointer relative"
-                    style={{ minHeight: imageDataUrl ? "auto" : "120px" }}
-                    onClick={() => fileInputRef.current?.click()}
-                >
-                    {imageDataUrl ? (
-                        <img
-                            src={imageDataUrl}
-                            alt="preview"
-                            className="w-full h-auto rounded-xl"
-                            style={{ maxHeight: "240px", objectFit: "contain" }}
-                        />
-                    ) : (
-                        <div className="flex flex-col items-center gap-2 py-6">
-                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--c-icon)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                                <line x1="12" y1="5" x2="12" y2="19" />
-                                <line x1="5" y1="12" x2="19" y2="12" />
-                            </svg>
-                            <span className="ts-12 text-[var(--c-icon)]">点击上传图片</span>
-                        </div>
-                    )}
-                    <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={handleFileChange}
-                    />
-                </div>
+            <div className="modal-dialog" onClick={e => e.stopPropagation()}>
+                <div className="ts-16 font-semibold text-center text-[var(--c-text)]">发送照片 · {photos.length}/{limit}</div>
+                {!!photos.length && <div className="grid grid-cols-3 gap-2 overflow-y-auto w-full" style={{maxHeight:'42dvh'}}>
+                    {photos.map((url, i) => <div key={i} className="relative">
+                        <img src={url} alt={`第 ${i+1} 张`} className="w-full aspect-square rounded-xl object-cover" />
+                        <button type="button" disabled={reading} aria-label={`移除第 ${i+1} 张`} className="absolute top-0 right-0 rounded-full bg-black/70 text-white h-8 w-8" onClick={() => {setPhotos(prev => prev.filter((_, j) => j !== i)); setError('');}}>×</button>
+                    </div>)}
+                </div>}
+                <input ref={fileInputRef} type="file" multiple accept="image/*" className="hidden" onChange={handleFileChange} />
+                {photos.length < limit && <button type="button" className="ui-btn ui-btn-ghost w-full" disabled={reading} onClick={() => fileInputRef.current?.click()}>{reading ? '读取中…' : photos.length ? '＋ 继续添加' : '＋ 选择照片（可多选）'}</button>}
+                {error && <span role="alert" className="ts-12 text-[var(--c-danger)]">{error}</span>}
                 <div className="flex gap-3 w-full">
-                    <button
-                        onClick={onClose}
-                        className="ui-btn ui-btn-ghost ui-btn-bordered-ghost flex-1"
-                    >取消</button>
-                    <button
-                        onClick={() => { if (canSend) onSend(desc.trim(), imageDataUrl!); }}
-                        disabled={!canSend}
-                        className="ui-btn ui-btn-success flex-1"
-                    >发送</button>
+                    <button type="button" onClick={onClose} className="ui-btn ui-btn-ghost ui-btn-bordered-ghost flex-1">取消</button>
+                    <button type="button" onClick={send} disabled={reading || !photos.length} className="ui-btn ui-btn-success flex-1">发送{photos.length ? `（${photos.length}）` : ''}</button>
                 </div>
             </div>
         </div>
