@@ -44,14 +44,53 @@ export function PhotoInputModal({ onSend, onClose }: PhotoInputModalProps) {
         setPhotos(prev => [...prev, ...added]);
         setReading(false);
     };
-    const send = () => {
+    const send = async (combine = false) => {
         if (sent.current || reading || !photos.length) return;
         sent.current = true;
-        // Dispatch synchronously in picker order, never from individual reader callbacks.
-        for (const url of photos) onSend('', url);
+        if (!combine || photos.length === 1) {
+            for (const url of photos) onSend('', url);
+            return;
+        }
+        setReading(true);
+        setError('');
+        try {
+            const cols = photos.length <= 4 ? 2 : 3;
+            const rows = Math.ceil(photos.length / cols);
+            const size = Math.floor(2048 / Math.max(cols, rows));
+            const canvas = document.createElement('canvas');
+            canvas.width = cols * size;
+            canvas.height = rows * size;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error();
+            ctx.fillStyle = '#f1f3f6';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            for (let i = 0; i < photos.length; i++) {
+                const img = new Image();
+                await new Promise<void>((resolve, reject) => {
+                    img.onload = () => resolve();
+                    img.onerror = () => reject(new Error());
+                    img.src = photos[i];
+                });
+                const x = (i % cols) * size, y = Math.floor(i / cols) * size;
+                const scale = Math.min((size - 12) / img.naturalWidth, (size - 60) / img.naturalHeight);
+                const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+                ctx.fillStyle = '#202937';
+                ctx.font = 'bold 32px sans-serif';
+                ctx.fillText(`${i + 1} / ${photos.length}`, x + 14, y + 37);
+                ctx.drawImage(img, x + (size-w)/2, y + 48 + (size-48-h)/2, w, h);
+                img.removeAttribute('src');
+            }
+            const data = canvas.toDataURL('image/jpeg', 0.92);
+            if (!data.startsWith('data:image/jpeg')) throw new Error();
+            await onSend(`共${photos.length}张照片，按编号从左到右、从上到下排列。`, data);
+        } catch {
+            sent.current = false;
+            setError('拼图发送失败，请减少照片数量或改用逐张发送。');
+        } finally { setReading(false); }
     };
+    const dismiss = () => { if (!sent.current) onClose(); };
     return (
-        <div className="modal-overlay" onClick={onClose}>
+        <div className="modal-overlay" onClick={dismiss}>
             <div className="modal-dialog" onClick={e => e.stopPropagation()}>
                 <div className="ts-16 font-semibold text-center text-[var(--c-text)]">发送照片 · {photos.length}/{limit}</div>
                 {!!photos.length && <div className="grid grid-cols-3 gap-2 overflow-y-auto w-full" style={{maxHeight:'42dvh'}}>
@@ -64,8 +103,9 @@ export function PhotoInputModal({ onSend, onClose }: PhotoInputModalProps) {
                 {photos.length < limit && <button type="button" className="ui-btn ui-btn-ghost w-full" disabled={reading} onClick={() => fileInputRef.current?.click()}>{reading ? '读取中…' : photos.length ? '＋ 继续添加' : '＋ 选择照片（可多选）'}</button>}
                 {error && <span role="alert" className="ts-12 text-[var(--c-danger)]">{error}</span>}
                 <div className="flex gap-3 w-full">
-                    <button type="button" onClick={onClose} className="ui-btn ui-btn-ghost ui-btn-bordered-ghost flex-1">取消</button>
-                    <button type="button" onClick={send} disabled={reading || !photos.length} className="ui-btn ui-btn-success flex-1">发送{photos.length ? `（${photos.length}）` : ''}</button>
+                    <button type="button" onClick={dismiss} disabled={reading} className="ui-btn ui-btn-ghost ui-btn-bordered-ghost flex-1">取消</button>
+                    {photos.length > 1 && <button type="button" onClick={() => send(false)} disabled={reading} className="ui-btn ui-btn-ghost flex-1">逐张发送</button>}
+                    <button type="button" onClick={() => send(photos.length > 1)} disabled={reading || !photos.length} className="ui-btn ui-btn-success flex-1">{photos.length > 1 ? '拼图发送' : '发送'}</button>
                 </div>
             </div>
         </div>
